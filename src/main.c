@@ -1,5 +1,8 @@
 #include <stdint.h>
 
+#define CPU_FREQ_HZ		16000000U
+#define CYCLES_PER_MS		(CPU_FREQ_HZ / 1000U)
+
 #define RCC_AHB1ENR		(*(volatile uint32_t *)0x40023830)
 #define GPIOA_MODER		(*(volatile uint32_t *)0x40020000)
 #define GPIOA_ODR		(*(volatile uint32_t *)0x40020014)
@@ -8,30 +11,50 @@
 #define BSRR_SET_SHIFT		0
 #define BSRR_RESET_SHIFT	16
 
-#define CPU_FREQ_HZ		16000000U
-#define CYCLES_PER_MS		(CPU_FREQ_HZ / 1000U)
-#define CYCLES_PER_LOOP		10U
-#define LOOPS_PER_MS		(CYCLES_PER_MS / CYCLES_PER_LOOP)
+#define STK_CTRL		(*(volatile uint32_t *)0xE000E010)
+#define STK_LOAD		(*(volatile uint32_t *)0xE000E014)
+#define STK_VAL			(*(volatile uint32_t *)0xE000E018)
+#define STK_RELOADVALUE_1MS	(CYCLES_PER_MS - 1U)
+#define STK_ENABLE_SHIFT	0
+#define STK_TICKINT_SHIFT	1
+#define STK_CLKSOURCE_SHIFT	2
+#define STK_COUNTFLAG_SHIFT	16
 
+
+void systick_init(void);
 void delay_ms(uint32_t milliseconds);
 void Reset_Handler(void);
 
 // Vectortabelle am Anfang des Flash-Speichers (Wert1 = Top of Stack, Wert2 = Adresse der Funktion Reset_Handler)
 __attribute__((section(".isr_vector"))) const uint32_t vectorTable[2] = { 0x20018000, (uint32_t)(uintptr_t)&Reset_Handler };
 
+void systick_init(void)
+{
+	// Reloadwert (STK_LOAD) berechnen
+	STK_LOAD = STK_RELOADVALUE_1MS;
+	
+	// STK_VAL und COUNTFLAG auf 0 setzen
+	STK_VAL = 0;	// durch jeglichen schreibzugriff auf STK_VAL werden STK_VAL und COUNTFLAG auf 0 gesetzt
+	
+	// Taktquelle festlegen, Interrupt ausschalten, Timer einschalten
+	STK_CTRL = ((1U << STK_CLKSOURCE_SHIFT) | (1U << STK_ENABLE_SHIFT));
+}
+
 void delay_ms(uint32_t milliseconds)
 {
-	volatile uint32_t counter = 0;
-	uint32_t loops = milliseconds * LOOPS_PER_MS;
+	uint32_t counter = 0;
 
-	while (counter < loops)
+	while (counter < milliseconds)
 	{
-		counter++;
+		if (STK_CTRL & (1U << STK_COUNTFLAG_SHIFT)) counter++;
 	}
 }
 
 void Reset_Handler(void)
 {
+	// Initialisierung von SysTick
+	systick_init();
+
 	// Takt für GPIOA einschalten
 	RCC_AHB1ENR |= (1U << 0);
 
@@ -44,7 +67,6 @@ void Reset_Handler(void)
 
 	while(1)
 	{
-
 		// PA5 umschalten
 		if (GPIOA_ODR & (1U << LED_PIN))
 		{
